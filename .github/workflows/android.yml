@@ -1,0 +1,48 @@
+name: Android CI
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Restore binary assets if missing
+        run: |
+          mkdir -p app/src/main/res/drawable gradle/wrapper
+          [ -f app/src/main/res/drawable/logo_samsung.png ] || curl -sL -o app/src/main/res/drawable/logo_samsung.png https://raw.githubusercontent.com/erikraft/ErikrafT-Multi-tool-App/main/app/src/main/res/drawable/ble_logo_samsung.png
+          [ -f gradle/wrapper/gradle-wrapper.jar ] || curl -sL -o gradle/wrapper/gradle-wrapper.jar https://raw.githubusercontent.com/erikraft/Drop-Android/master/gradle/wrapper/gradle-wrapper.jar
+          chmod +x gradlew
+      - name: Build, test and package
+        id: build
+        run: |
+          set -o pipefail
+          ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:bundleRelease --stacktrace 2>&1 | tee build.log
+      - name: Publish build log branch (diagnostics)
+        if: always()
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git checkout --orphan ci-log || git checkout ci-log
+          git rm -rf . >/dev/null 2>&1 || true
+          cp build.log build.log.txt 2>/dev/null || echo "no log" > build.log.txt
+          echo "${{ steps.build.outcome }} ${{ github.sha }}" > status.txt
+          git add build.log.txt status.txt
+          git commit -m "CI log for ${{ github.sha }}" || true
+          git push -f origin ci-log || true
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: erikraft-beam
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            app/build/outputs/bundle/release/*.aab
